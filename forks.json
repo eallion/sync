@@ -1,4 +1,9 @@
 [
-  { "repo": "eallion/phanpy", "mode": "mirror", "branch": "main" },
-  { "repo": "eallion/Sink", "mode": "merge", "branch": "master", "upstream": "miantiao-me/Sink" }
+  { "repo": "eallion/cover-paint", "mode": "merge", "branch": "main", "upstream": "youngle316/cover-paint" },
+  { "repo": "eallion/edui", "mode": "mirror", "branch": "master", "upstream": "lmm214/edui" },
+  { "repo": "eallion/haitang", "mode": "mirror", "branch": "main", "upstream": "javayhu/haitang" },
+  { "repo": "eallion/phanpy", "mode": "mirror", "branch": "main", "upstream": "cheeaun/phanpy" },
+  { "repo": "eallion/pic-smaller", "mode": "mirror", "branch": "master", "upstream": "joye61/pic-smaller" },
+  { "repo": "eallion/Sink", "mode": "mirror", "branch": "master", "upstream": "miantiao-me/Sink" },
+  { "repo": "eallion/Solar-Wanderer", "mode": "mirror", "branch": "main", "upstream": "hyqzz/Solar-Wanderer" }
 ]
