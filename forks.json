@@ -1,0 +1,4 @@
+[
+  { "repo": "eallion/phanpy", "mode": "mirror", "branch": "main" },
+  { "repo": "eallion/Sink", "mode": "merge", "branch": "master", "upstream": "miantiao-me/Sink" }
+]

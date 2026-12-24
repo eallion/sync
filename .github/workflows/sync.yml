@@ -1,0 +1,32 @@
+name: Sync forks
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+  repository_dispatch:
+    types: [sync]
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    outputs:
+      forks: ${{ steps.read.outputs.forks }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: read
+        run: echo "forks=$(jq -c . forks.json)" >> "$GITHUB_OUTPUT"
+
+  sync:
+    needs: load
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        fork: ${{ fromJSON(needs.load.outputs.forks) }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Sync ${{ matrix.fork.repo }} (${{ matrix.fork.mode }})
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_PAT }}
+        run: ./scripts/sync.sh "${{ matrix.fork.repo }}" "${{ matrix.fork.mode }}" "${{ matrix.fork.branch }}" "${{ matrix.fork.upstream }}"
