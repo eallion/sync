@@ -7,6 +7,7 @@ ORIG_DIR=$(pwd)
 
 RESULT="失败"
 UPDATED="false"
+DETECTED="false"
 OLD=""
 NEW=""
 COMMITS=""
@@ -65,15 +66,18 @@ case "$MODE" in
     UPSTREAM="${UPSTREAM:-$(gh api "repos/$FORK" --jq '.parent.full_name // empty')}"
     OLD=$(gh api "repos/$FORK/git/ref/heads/$BRANCH" --jq '.object.sha' 2>/dev/null || true)
     if [ -n "$UPSTREAM" ]; then
-      UPSTREAM_SHA=$(gh api "repos/$UPSTREAM/git/ref/heads/$BRANCH" --jq '.object.sha')
-      if [ -z "$OLD" ]; then
-        UPDATED="true"
-      elif [ "$OLD" != "$UPSTREAM_SHA" ]; then
-        status=$(gh api "repos/$FORK/compare/${UPSTREAM_SHA}...${OLD}" --jq '.status' 2>/dev/null || echo unknown)
-        case "$status" in
-          ahead|identical) ;;
-          *) UPDATED="true" ;;
-        esac
+      UPSTREAM_SHA=$(gh api "repos/$UPSTREAM/git/ref/heads/$BRANCH" --jq '.object.sha' 2>/dev/null || true)
+      if [ -n "$UPSTREAM_SHA" ]; then
+        DETECTED="true"
+        if [ -z "$OLD" ]; then
+          UPDATED="true"
+        elif [ "$OLD" != "$UPSTREAM_SHA" ]; then
+          status=$(gh api "repos/$FORK/compare/${UPSTREAM_SHA}...${OLD}" --jq '.status' 2>/dev/null || echo unknown)
+          case "$status" in
+            ahead|identical) ;;
+            *) UPDATED="true" ;;
+          esac
+        fi
       fi
     fi
     if [ "$MODE" = "mirror" ]; then
@@ -89,6 +93,9 @@ case "$MODE" in
       RESULT="已是最新"
       UPDATED="false"
       exit 0
+    fi
+    if [ "$DETECTED" = "false" ]; then
+      UPDATED="true"
     fi
     if [ -n "$OLD" ]; then
       compare=$(gh api "repos/$FORK/compare/${OLD}...${NEW}")

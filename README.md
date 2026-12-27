@@ -29,7 +29,6 @@
 ```json
 [
   { "repo": "eallion/phanpy", "mode": "mirror", "branch": "main" },
-  { "repo": "eallion/haitang", "mode": "hardreset", "branch": "main" },
   { "repo": "eallion/cover-paint", "mode": "merge", "branch": "main", "upstream": "youngle316/cover-paint" },
   { "repo": "eallion/Sink", "mode": "rebase", "branch": "master", "upstream": "miantiao-me/Sink" }
 ]
