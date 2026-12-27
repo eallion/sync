@@ -29,4 +29,70 @@ jobs:
       - name: Sync ${{ matrix.fork.repo }} (${{ matrix.fork.mode }})
         env:
           GH_TOKEN: ${{ secrets.SYNC_PAT }}
+          SYNC_RESULT_FILE: sync-result-${{ strategy.job-index }}.json
         run: ./scripts/sync.sh "${{ matrix.fork.repo }}" "${{ matrix.fork.mode }}" "${{ matrix.fork.branch }}" "${{ matrix.fork.upstream }}"
+      - name: Upload sync result
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: sync-result-${{ strategy.job-index }}
+          path: sync-result-${{ strategy.job-index }}.json
+          if-no-files-found: ignore
+
+  notify:
+    needs: sync
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download sync results
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          pattern: sync-result-*
+          merge-multiple: true
+          path: results
+
+      - name: Send email
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          MAIL_FROM: ${{ vars.MAIL_FROM }}
+          MAIL_TO: ${{ vars.MAIL_TO }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          shopt -s nullglob
+          files=(results/sync-result-*.json)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "无同步结果"
+            exit 0
+          fi
+
+          updated=$(jq -s '[.[] | select(.updated)]' "${files[@]}")
+          count=$(printf '%s' "$updated" | jq 'length')
+          if [ "$count" -eq 0 ]; then
+            echo "上游无更新，不发送邮件"
+            exit 0
+          fi
+
+          if [ -z "${RESEND_API_KEY:-}" ] || [ -z "${MAIL_FROM:-}" ] || [ -z "${MAIL_TO:-}" ]; then
+            echo "缺少邮件配置：secrets.RESEND_API_KEY 或 vars.MAIL_FROM / vars.MAIL_TO" >&2
+            exit 1
+          fi
+
+          failed=$(printf '%s' "$updated" | jq '[.[] | select(.result == "失败")] | length')
+          ok=$((count - failed))
+          subject="[fork-sync] ${ok} 成功 / ${failed} 失败"
+          body=$(printf '%s' "$updated" | jq -r 'map(.body) | join("\n\n---\n\n")')
+          body="${body}
+
+          查看运行: ${RUN_URL}"
+          payload=$(jq -n \
+            --arg from "$MAIL_FROM" \
+            --argjson to "$(printf '%s' "$MAIL_TO" | jq -Rc 'split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))')" \
+            --arg subject "$subject" \
+            --arg text "$body" \
+            '{from: $from, to: $to, subject: $subject, text: $text}')
+
+          curl -fsS -X POST https://api.resend.com/emails \
+            -H "Authorization: Bearer ${RESEND_API_KEY}" \
+            -H "Content-Type: application/json" \
+            -d "$payload"

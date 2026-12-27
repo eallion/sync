@@ -42,10 +42,16 @@
 1. 创建 fine-grained PAT，需授予所有目标 fork 以下权限：
    - Contents: Read and write
    - Workflows: Read and write（仅给 Contents 不够，同步包含 `.github/workflows` 的改动会失败）
-2. 在仓库 Settings > Secrets > Actions 中添加 secret，命名为 `SYNC_PAT`。
+2. 在仓库 Settings > Secrets > Actions 中添加 secret：`SYNC_PAT`。
+3. 发送邮件使用 Resend：
+   - 添加 secret `RESEND_API_KEY`
+   - 添加 variable `MAIL_FROM`（已在 Resend 验证的发件地址，如 `fork-sync <sync@example.com>`）
+   - 添加 variable `MAIL_TO`（收件地址，多个用逗号分隔）
 
 ## 运行结果
 
 每次运行后，Actions 运行摘要页会列出各 fork 的同步结果、commit 范围及新增提交列表。
+
+有上游更新时，无论同步成功还是失败，都会发送一封汇总邮件；上游无更新时不发送邮件。
 
 同步完成但发生冲突或分叉时，对应 job 会失败并触发 GitHub 邮件通知，需手动解决。

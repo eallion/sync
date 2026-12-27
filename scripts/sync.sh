@@ -6,6 +6,7 @@ FORK="$1"; MODE="$2"; BRANCH="$3"; UPSTREAM="${4:-}"
 ORIG_DIR=$(pwd)
 
 RESULT="失败"
+UPDATED="false"
 OLD=""
 NEW=""
 COMMITS=""
@@ -34,6 +35,17 @@ ${COMMITS}"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     printf '%s\n\n' "$body" >> "$GITHUB_STEP_SUMMARY"
   fi
+  if [ -n "${SYNC_RESULT_FILE:-}" ]; then
+    jq -n \
+      --arg fork "$FORK" \
+      --arg mode "$MODE" \
+      --arg branch "$BRANCH" \
+      --argjson updated "$UPDATED" \
+      --arg result "$RESULT" \
+      --arg body "$body" \
+      '{fork: $fork, mode: $mode, branch: $branch, updated: $updated, result: $result, body: $body}' \
+      > "$SYNC_RESULT_FILE"
+  fi
 }
 trap write_summary EXIT
 
@@ -50,7 +62,20 @@ list_git_commits() {
 
 case "$MODE" in
   mirror|hardreset)
+    UPSTREAM="${UPSTREAM:-$(gh api "repos/$FORK" --jq '.parent.full_name // empty')}"
     OLD=$(gh api "repos/$FORK/git/ref/heads/$BRANCH" --jq '.object.sha' 2>/dev/null || true)
+    if [ -n "$UPSTREAM" ]; then
+      UPSTREAM_SHA=$(gh api "repos/$UPSTREAM/git/ref/heads/$BRANCH" --jq '.object.sha')
+      if [ -z "$OLD" ]; then
+        UPDATED="true"
+      elif [ "$OLD" != "$UPSTREAM_SHA" ]; then
+        status=$(gh api "repos/$FORK/compare/${UPSTREAM_SHA}...${OLD}" --jq '.status' 2>/dev/null || echo unknown)
+        case "$status" in
+          ahead|identical) ;;
+          *) UPDATED="true" ;;
+        esac
+      fi
+    fi
     if [ "$MODE" = "mirror" ]; then
       # 纯镜像 fast-forward, 分叉时报错
       gh repo sync "$FORK" -b "$BRANCH"
@@ -62,21 +87,20 @@ case "$MODE" in
     if [ -n "$OLD" ] && [ "$OLD" = "$NEW" ]; then
       echo "已是最新, 无需同步"
       RESULT="已是最新"
+      UPDATED="false"
       exit 0
     fi
-    if [ -z "$OLD" ]; then
-      RESULT="已更新"
-      exit 0
-    fi
-    compare=$(gh api "repos/$FORK/compare/${OLD}...${NEW}")
-    total=$(printf '%s' "$compare" | jq '.total_commits')
-    if [ "$total" -eq 0 ]; then
-      COMMITS="- 无新增提交（分支回退）"
-    else
-      COMMITS=$(printf '%s' "$compare" | jq -r '.commits[:20][] | "- `\(.sha[0:7])` \(.commit.message | split("\n")[0])"')
-      if [ "$total" -gt 20 ]; then
-        COMMITS="${COMMITS}
+    if [ -n "$OLD" ]; then
+      compare=$(gh api "repos/$FORK/compare/${OLD}...${NEW}")
+      total=$(printf '%s' "$compare" | jq '.total_commits')
+      if [ "$total" -eq 0 ]; then
+        COMMITS="- 无新增提交（分支回退）"
+      else
+        COMMITS=$(printf '%s' "$compare" | jq -r '.commits[:20][] | "- `\(.sha[0:7])` \(.commit.message | split("\n")[0])"')
+        if [ "$total" -gt 20 ]; then
+          COMMITS="${COMMITS}
 - ... 另有 $((total - 20)) 个提交"
+        fi
       fi
     fi
     RESULT="已更新"
@@ -99,6 +123,7 @@ if git merge-base --is-ancestor "upstream/${BRANCH}" HEAD; then
   exit 0
 fi
 
+UPDATED="true"
 BASE=$(git merge-base HEAD "upstream/${BRANCH}")
 
 case "$MODE" in
