@@ -11,6 +11,8 @@ DETECTED="false"
 OLD=""
 NEW=""
 COMMITS=""
+COMMITS_JSON="[]"
+EXTRA_COMMITS=0
 
 write_summary() {
   rc=$?
@@ -41,24 +43,39 @@ ${COMMITS}"
       --arg fork "$FORK" \
       --arg mode "$MODE" \
       --arg branch "$BRANCH" \
+      --arg upstream "$UPSTREAM" \
+      --arg old_sha "$OLD" \
+      --arg new_sha "$NEW" \
       --argjson updated "$UPDATED" \
       --arg result "$RESULT" \
+      --argjson commits "$COMMITS_JSON" \
+      --argjson extra_commits "$EXTRA_COMMITS" \
       --arg body "$body" \
-      '{fork: $fork, mode: $mode, branch: $branch, updated: $updated, result: $result, body: $body}' \
+      '{fork: $fork, mode: $mode, branch: $branch, upstream: $upstream, old_sha: $old_sha, new_sha: $new_sha, updated: $updated, result: $result, commits: $commits, extra_commits: $extra_commits, body: $body}' \
       > "$SYNC_RESULT_FILE"
   fi
 }
 trap write_summary EXIT
 
-list_git_commits() {
+load_git_commits() {
   range="$1"
   total=$(git rev-list --count --no-merges "$range")
-  out=$(git log --pretty='- `%h` %s' --no-merges "$range" | head -n 20 || true)
-  printf '%s\n' "$out"
-  if [ "$total" -gt 20 ]; then
-    printf -- '- ... 另有 %d 个提交\n' "$((total - 20))"
+  COMMITS=$(git log --pretty='- `%h` %s' --no-merges --max-count=20 "$range" || true)
+  COMMITS_JSON=$(git log --no-merges --max-count=20 --pretty=format:'%H%x09%s' "$range" | jq -R -s '
+    split("\n") | map(select(length > 0)) |
+    map(capture("^(?<sha>[0-9a-f]{40})\\t(?<subject>.*)$")) |
+    map({sha: .sha, short: (.sha[0:7]), subject: .subject})
+  ' || echo '[]')
+  shown=$(printf '%s' "$COMMITS_JSON" | jq 'length' 2>/dev/null || echo 0)
+  if [ "$total" -gt "$shown" ]; then
+    EXTRA_COMMITS=$((total - shown))
+  else
+    EXTRA_COMMITS=0
   fi
-  return 0
+  if [ "$EXTRA_COMMITS" -gt 0 ]; then
+    COMMITS="${COMMITS}
+- ... 另有 ${EXTRA_COMMITS} 个提交"
+  fi
 }
 
 case "$MODE" in
@@ -104,9 +121,14 @@ case "$MODE" in
         COMMITS="- 无新增提交（分支回退）"
       else
         COMMITS=$(printf '%s' "$compare" | jq -r '.commits[:20][] | "- `\(.sha[0:7])` \(.commit.message | split("\n")[0])"')
-        if [ "$total" -gt 20 ]; then
+        COMMITS_JSON=$(printf '%s' "$compare" | jq -c '[.commits[:20][] | {sha: .sha, short: (.sha[0:7]), subject: (.commit.message | split("\n")[0])}]')
+        shown=$(printf '%s' "$COMMITS_JSON" | jq 'length')
+        if [ "$total" -gt "$shown" ]; then
+          EXTRA_COMMITS=$((total - shown))
+        fi
+        if [ "$EXTRA_COMMITS" -gt 0 ]; then
           COMMITS="${COMMITS}
-- ... 另有 $((total - 20)) 个提交"
+- ... 另有 ${EXTRA_COMMITS} 个提交"
         fi
       fi
     fi
@@ -157,4 +179,4 @@ case "$MODE" in
 esac
 
 RESULT="已更新"
-COMMITS=$(list_git_commits "$BASE..upstream/$BRANCH")
+load_git_commits "$BASE..upstream/$BRANCH"
