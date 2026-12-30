@@ -4,10 +4,12 @@ import html
 import json
 import os
 import re
+import smtplib
+import ssl
 import sys
-import urllib.error
-import urllib.request
 from datetime import datetime, timezone
+from email.message import EmailMessage
+from email.utils import formataddr, parseaddr
 from pathlib import Path
 
 TEMPLATE_PATH = Path(__file__).with_name("email-template.html")
@@ -166,15 +168,57 @@ def main():
     failed = sum(1 for item in updated if item.get("result") == "失败")
     ok = total - failed
 
-    api_key = os.environ.get("RESEND_API_KEY", "")
-    mail_from = os.environ.get("MAIL_FROM", "")
-    mail_to = os.environ.get("MAIL_TO", "")
-    if not api_key or not mail_from or not mail_to:
-        print("缺少邮件配置：secrets.RESEND_API_KEY 或 vars.MAIL_FROM / vars.MAIL_TO", file=sys.stderr)
+    smtp_host = os.environ.get("SMTP_HOST", "").strip()
+    smtp_port_raw = os.environ.get("SMTP_PORT", "").strip()
+    smtp_security = os.environ.get("SMTP_SECURITY", "").strip().lower()
+    smtp_username = os.environ.get("SMTP_USERNAME", "").strip()
+    smtp_password = os.environ.get("SMTP_PASSWORD", "")
+    mail_from = os.environ.get("MAIL_FROM", "").strip()
+    mail_to = os.environ.get("MAIL_TO", "").strip()
+
+    if not smtp_host or not mail_from or not mail_to:
+        print("缺少邮件配置：secrets.SMTP_HOST / secrets.MAIL_FROM / secrets.MAIL_TO", file=sys.stderr)
         return 1
-    recipients = [addr.strip() for addr in mail_to.split(",") if addr.strip()]
+    if not smtp_username and smtp_password:
+        print("已设置 SMTP_PASSWORD 但缺少 SMTP_USERNAME", file=sys.stderr)
+        return 1
+
+    from_name, from_addr = parseaddr(mail_from)
+    if not from_addr or "@" not in from_addr:
+        print(f"MAIL_FROM 格式无效: {mail_from}", file=sys.stderr)
+        return 1
+
+    recipients = []
+    for part in mail_to.split(","):
+        name, addr = parseaddr(part.strip())
+        if addr and "@" in addr:
+            recipients.append((name, addr))
     if not recipients:
-        print("MAIL_TO 为空", file=sys.stderr)
+        print("MAIL_TO 为空或格式无效", file=sys.stderr)
+        return 1
+
+    try:
+        if smtp_port_raw:
+            smtp_port = int(smtp_port_raw)
+        else:
+            smtp_port = 465 if smtp_security in ("ssl", "smtps") else 587
+    except ValueError:
+        print(f"SMTP_PORT 无效: {smtp_port_raw}", file=sys.stderr)
+        return 1
+
+    if not smtp_security:
+        smtp_security = "ssl" if smtp_port == 465 else "starttls"
+    if smtp_security in ("ssl", "smtps"):
+        use_ssl = True
+        use_starttls = False
+    elif smtp_security in ("starttls", "tls"):
+        use_ssl = False
+        use_starttls = True
+    elif smtp_security in ("none", "plain"):
+        use_ssl = False
+        use_starttls = False
+    else:
+        print(f"SMTP_SECURITY 无效: {smtp_security}（可选 ssl / starttls / none）", file=sys.stderr)
         return 1
 
     repo_slug = os.environ.get("GITHUB_REPOSITORY") or "eallion/sync"
@@ -219,29 +263,31 @@ def main():
     text_body = "\n".join(text_lines)
 
     subject = f"[fork-sync] {ok} 成功 / {failed} 失败"
-    payload = {
-        "from": mail_from,
-        "to": recipients,
-        "subject": subject,
-        "text": text_body,
-        "html": html_body,
-    }
-    request = urllib.request.Request(
-        "https://api.resend.com/emails",
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
-            "Authorization": f"Bearer {api_key}",
-            "Content-Type": "application/json",
-        },
-        method="POST",
+    message = EmailMessage()
+    message["Subject"] = subject
+    message["From"] = formataddr((from_name, from_addr)) if from_name else from_addr
+    message["To"] = ", ".join(
+        formataddr((name, addr)) if name else addr for name, addr in recipients
     )
+    message.set_content(text_body)
+    message.add_alternative(html_body, subtype="html")
+
+    to_addrs = [addr for _, addr in recipients]
+    context = ssl.create_default_context()
     try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            print(f"邮件已发送: {response.read().decode('utf-8', errors='replace')}")
-    except urllib.error.HTTPError as error:
-        message = error.read().decode("utf-8", errors="replace")
-        print(f"发送失败: HTTP {error.code} {message}", file=sys.stderr)
-        return 1
+        if use_ssl:
+            client = smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=30, context=context)
+        else:
+            client = smtplib.SMTP(smtp_host, smtp_port, timeout=30)
+        with client:
+            client.ehlo()
+            if use_starttls:
+                client.starttls(context=context)
+                client.ehlo()
+            if smtp_username:
+                client.login(smtp_username, smtp_password)
+            client.send_message(message, from_addr=from_addr, to_addrs=to_addrs)
+        print(f"邮件已通过 SMTP 发送: {len(to_addrs)} 个收件人 via {smtp_host}:{smtp_port}")
     except Exception as error:
         print(f"发送失败: {error}", file=sys.stderr)
         return 1

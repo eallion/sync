@@ -42,10 +42,16 @@
    - Contents: Read and write
    - Workflows: Read and write（仅给 Contents 不够，同步包含 `.github/workflows` 的改动会失败）
 2. 在仓库 Settings > Secrets > Actions 中添加 secret：`SYNC_PAT`。
-3. 发送邮件使用 Resend：
-   - 添加 secret `RESEND_API_KEY`
-   - 添加 variable `MAIL_FROM`（已在 Resend 验证的发件地址，如 `fork-sync <sync@example.com>`）
-   - 添加 variable `MAIL_TO`（收件地址，多个用逗号分隔）
+3. 发送邮件使用标准 SMTP，可接入任意支持 SMTP 的服务商。以下配置全部在仓库 Settings > Secrets > Actions 中添加 secret：
+   - `SMTP_HOST`：SMTP 服务器，如 `smtp.example.com`
+   - `SMTP_PORT`（可选）：默认 `587`
+   - `SMTP_SECURITY`（可选）：`ssl` / `starttls` / `none`；留空或不创建时自动判断：`SMTP_PORT=465` 使用 SSL，其余情况使用 `starttls`
+   - `SMTP_USERNAME`：SMTP 登录用户名，不需要认证时留空或不创建
+   - `SMTP_PASSWORD`：SMTP 登录密码或授权码，不需要认证时留空或不创建
+   - `MAIL_FROM`：发件地址，如 `fork-sync <sync@example.com>`
+   - `MAIL_TO`：收件地址，多个用逗号分隔
+
+   如果 SMTP 服务器不支持 TLS（例如 25 端口的本地中继），必须显式设置 `SMTP_SECURITY=none`；留空会按自动规则使用 `starttls`，不会关闭加密。
 
 ## 运行结果
 
